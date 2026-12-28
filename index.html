@@ -196,6 +196,7 @@ button{font:inherit;color:inherit;cursor:pointer}
     <div class="menu">
       <button id="mImport"><b>Importer une semaine</b><span>Collez le code préparé par Claude ou reçu d'un collègue</span></button>
       <button id="mShare"><b>Partager avec un remplaçant</b><span>Rendez-vous, téléphones et adresses d'une période</span></button>
+      <button id="mCopy"><b>Copier un jour ou une semaine</b><span>Reprendre les mêmes rendez-vous à une autre date</span></button>
       <button id="mBackup"><b>Sauvegarder</b><span>Tout l'agenda et le carnet de patients dans un fichier</span></button>
       <button id="mDir"><b>Carnet de patients</b><span id="dirCount"></span></button>
     </div>
@@ -217,6 +218,21 @@ button{font:inherit;color:inherit;cursor:pointer}
       <p>Les rendez-vous de ces jours seront remplacés. Les séances déjà cochées, les téléphones et les adresses sont conservés.</p>
       <div class="acts"><button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn p" id="impGo">Importer</button></div>
     </div>
+  </div>
+</div>
+
+<div class="veil" id="copyVeil" hidden>
+  <div class="sheet">
+    <h2>Copier des rendez-vous</h2>
+    <div class="f"><label for="cMode">Quoi</label><select id="cMode"><option value="week">Une semaine entière (lundi à samedi)</option><option value="day">Un seul jour</option></select></div>
+    <div class="two">
+      <div class="f"><label for="cFrom" id="cFromL">Semaine du</label><input type="date" id="cFrom"></div>
+      <div class="f"><label for="cTo" id="cToL">Vers la semaine du</label><input type="date" id="cTo"></div>
+    </div>
+    <div class="f"><label for="cHow">Si l'arrivée a déjà des rendez-vous</label><select id="cHow"><option value="replace">Les remplacer</option><option value="add">Les garder et ajouter</option></select></div>
+    <div class="ok" id="cSummary"></div>
+    <p>Les cases cochées et les annulations ne sont pas copiées : tout repart « à faire ».</p>
+    <div class="acts"><button type="button" class="btn" data-close>Annuler</button><button type="button" class="btn p" id="cGo">Copier</button></div>
   </div>
 </div>
 
@@ -430,7 +446,7 @@ function mergeImport(st,p){
   const out=st.appts.filter(a=>!days.has(a.date));
   for(const a of p.appts||[]){
     const old=keep[a.date+"|"+a.time+"|"+norm(members(a.name)[0])];
-    out.push({id:uid(),date:a.date,time:a.time,name:a.name,note:a.note||undefined,group:a.group||undefined,unsure:a.unsure||undefined,done:old?.done,cancelled:old?.cancelled,present:old?.present});
+    out.push({id:uid(),date:a.date,time:a.time,name:a.name,note:a.note||undefined,group:a.group||undefined,unsure:a.unsure||undefined,done:old?.done,cancelled:old?old.cancelled:(a.cancelled||undefined),present:old?.present});
   }
   st.appts=out;
   for(const d in (p.notes||{}))if(p.notes[d])st.notes[d]=p.notes[d];
@@ -498,6 +514,32 @@ $("sCode").onclick=()=>{
   showOut("Pour l'app du remplaçant","Envoyez ce message à votre remplaçant : il ouvre l'adresse, puis Menu ☰ › Importer, et colle le code.",
     `Voici mes rendez-vous. Ouvre ${url} puis Menu ☰ › Importer une semaine, et colle ce code :\n\n${encode(p)}`,null);
 };
+/* ---------- copy day / week ---------- */
+function copyPlan(){
+  const mode=$("cMode").value;let f=$("cFrom").value,t=$("cTo").value;if(!f||!t)return null;
+  if(mode==="week"){f=iso(monday(f));t=iso(monday(t))}
+  const n=mode==="week"?6:1,pairs=[];for(let i=0;i<n;i++)pairs.push([addDays(f,i),addDays(t,i)]);
+  const src=pairs.flatMap(([a,b])=>S.appts.filter(x=>x.date===a).map(x=>({x,b})));
+  const dst=S.appts.filter(x=>pairs.some(([,b])=>x.date===b));
+  return {mode,f,t,pairs,src,dst,same:f===t};
+}
+function updCopy(){
+  const m=$("cMode").value;$("cFromL").textContent=m==="week"?"Semaine du":"Jour";$("cToL").textContent=m==="week"?"Vers la semaine du":"Vers le";
+  const p=copyPlan();if(!p){$("cSummary").textContent="Choisissez les deux dates.";return}
+  const lbl=d=>fdate(d,{weekday:"long",day:"numeric",month:"long"});
+  if(p.same){$("cSummary").textContent="Choisissez une date d'arrivée différente.";return}
+  $("cSummary").textContent=`${p.src.length} rendez-vous ${p.mode==="week"?"de la semaine du "+lbl(p.f)+" vers celle du "+lbl(p.t):"du "+lbl(p.f)+" vers le "+lbl(p.t)}.`+(p.dst.length?` ${p.dst.length} rendez-vous déjà à l'arrivée ${p.dst.length>1?"seront":"sera"} ${$("cHow").value==="replace"?"remplacé":"gardé"}${p.dst.length>1?"s":""}.`:"");
+}
+$("mCopy").onclick=()=>{$("cMode").value="week";const m=iso(monday(sel));$("cFrom").value=m;$("cTo").value=addDays(m,7);$("cHow").value="replace";updCopy();open("copyVeil")};
+["cMode","cFrom","cTo","cHow"].forEach(id=>$(id).addEventListener("change",updCopy));
+$("cGo").onclick=()=>{
+  const p=copyPlan();if(!p||p.same){updCopy();return}
+  if(!p.src.length){flash("Rien à copier à cette date");return}
+  if($("cHow").value==="replace"){const tgt=new Set(p.pairs.map(([,b])=>b));S.appts=S.appts.filter(x=>!tgt.has(x.date))}
+  p.src.forEach(({x,b})=>S.appts.push({id:uid(),date:b,time:x.time,name:x.name,note:x.note,group:x.group,unsure:x.unsure}));
+  sel=p.pairs[0][1];save();closeAll();render();flash(`${p.src.length} rendez-vous copiés`);
+};
+
 $("mBackup").onclick=()=>{
   const p={v:1,kind:"backup",date:iso(new Date()),appts:S.appts,notes:S.notes,dir:S.dir};
   showOut("Sauvegarde","Envoyez-la-vous par mail ou enregistrez le fichier. Pour restaurer : Menu ☰ › Importer.",encode(p),`agenda-sauvegarde-${iso(new Date())}.json`);
